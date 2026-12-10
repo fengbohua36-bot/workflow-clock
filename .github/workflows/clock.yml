@@ -1,0 +1,79 @@
+name: Daily workflow clock
+run-name: 'clock ${{ inputs.day }} ${{ inputs.kind }} ${{ inputs.probe_round }}'
+
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: 'Nominal date in Asia/Shanghai, YYYY-MM-DD'
+        type: string
+        required: true
+      kind:
+        description: 'Protected timer to use'
+        type: choice
+        options: [probe, bootstrap, daily]
+        default: probe
+        required: true
+      probe_round:
+        description: 'Bounded self-dispatch verification'
+        type: choice
+        options: [first, last]
+        default: first
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: 'daily-clock-${{ inputs.day }}-${{ inputs.kind }}-${{ inputs.probe_round }}'
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    if: contains(fromJSON('["probe","bootstrap","daily"]'), inputs.kind)
+    environment: 'daily-clock-${{ inputs.kind }}'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Queue next timer and trigger the private workflow
+        env:
+          CLOCK_DAY: ${{ inputs.day }}
+          CLOCK_KIND: ${{ inputs.kind }}
+          CLOCK_PROBE_ROUND: ${{ inputs.probe_round }}
+          CLOCK_REPO_URL: ${{ secrets.CLOCK_REPO_URL }}
+          CLOCK_SSH_KEY: ${{ secrets.CLOCK_SSH_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 clock.py
+
+  retry:
+    needs: tick
+    if: always() && inputs.kind != 'probe' && contains(fromJSON('["success","failure"]'), needs.tick.result)
+    permissions:
+      actions: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        minutes: [60, 120]
+    environment: 'daily-clock-retry-${{ matrix.minutes }}'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Trigger a bounded retry
+        env:
+          CLOCK_DAY: ${{ inputs.day }}
+          CLOCK_KIND: retry
+          CLOCK_RETRY_MINUTES: ${{ matrix.minutes }}
+          CLOCK_REPO_URL: ${{ secrets.CLOCK_REPO_URL }}
+          CLOCK_SSH_KEY: ${{ secrets.CLOCK_SSH_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 clock.py
