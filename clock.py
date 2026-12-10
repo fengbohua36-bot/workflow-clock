@@ -115,7 +115,9 @@ def isolated_agent(private_key):
         raise RuntimeError("Could not start an isolated SSH agent")
     env = dict(clean_env, SSH_AUTH_SOCK=socket.group(1), SSH_AGENT_PID=pid.group(1))
     try:
-        command(["ssh-add", "-"], env=env, text_input=private_key)
+        # Secrets supplied from Windows can contain CRLF; OpenSSH expects LF.
+        canonical_key = private_key.replace("\r\n", "\n").replace("\r", "\n").strip() + "\n"
+        command(["ssh-add", "-"], env=env, text_input=canonical_key)
         yield env
     finally:
         subprocess.run(["ssh-agent", "-k"], env=env, capture_output=True, timeout=10)
@@ -180,6 +182,11 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, RuntimeError, subprocess.TimeoutExpired):
-        print("Clock operation failed; no successful target task is claimed.")
+    except subprocess.TimeoutExpired:
+        print("Clock command timed out; no successful target task is claimed.")
+        raise SystemExit(1)
+    except (ValueError, RuntimeError) as error:
+        # These errors contain operation names/status codes only; subprocess
+        # stderr and argument lists remain private (they can name the target).
+        print("Clock operation failed: " + str(error))
         raise SystemExit(1)

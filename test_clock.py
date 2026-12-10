@@ -86,8 +86,18 @@ class ClockTests(unittest.TestCase):
             with clock.isolated_agent("TEST_KEY") as env:
                 self.assertEqual(env["SSH_AGENT_PID"],"1234")
         self.assertEqual(calls[1][0],["ssh-add","-"])
-        self.assertEqual(calls[1][1]["text_input"],"TEST_KEY")
+        self.assertEqual(calls[1][1]["text_input"],"TEST_KEY\n")
         self.assertNotIn("TEST_KEY",calls[1][0])
+
+    def test_windows_newlines_are_normalized_before_loading_the_key(self):
+        calls=[]
+        def fake_command(arguments,**kwargs):
+            calls.append((arguments,kwargs))
+            return "SSH_AUTH_SOCK=/tmp/test-agent; SSH_AGENT_PID=1234;" if arguments[0]=="ssh-agent" else ""
+        with patch.object(clock,"command",side_effect=fake_command),patch.object(clock.subprocess,"run",return_value=subprocess.CompletedProcess([],0)):
+            with clock.isolated_agent("\r\nFIRST\r\nSECOND\r\n"):
+                pass
+        self.assertEqual(calls[1][1]["text_input"],"FIRST\nSECOND\n")
 
     def test_other_host_or_arbitrary_key_commands_are_rejected(self):
         for url in ("https://example.net/repo.git","git@example.net:owner/repo.git","git@github.com:owner/repo.git;echo bad"):
